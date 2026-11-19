@@ -90,7 +90,7 @@ editor in `webui/`. Needs Emscripten (`brew install emscripten`) and Node 24+.
 - The demo builds to `wasm/build-wasm/<company>-<project>-<version>/`, named from `COMPANY_NAME`
   (one word), `project()` and `VERSION` in `CMakeLists.txt`. Upload that folder; the site embeds its
   `index.html` in an iframe. [`wasm.yml`](.github/workflows/wasm.yml) builds the same folder on
-  GitHub as an artifact of that name, run by hand.
+  GitHub as an artifact of that name, on every push to `main` or by hand.
 - The demo plays from the computer keyboard (A to '), the on-screen keys or a MIDI keyboard,
   at 174 BPM. Its presets stay in the browser.
 - The `webview` build installs over the native one; run the `release` workflow to switch back.
@@ -116,8 +116,8 @@ extra test; enable it with `-DPLUGINVAL_VST3_VALIDATOR=ON`.
 ## CI
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the Release plugin on macOS and Windows
-and runs the unit tests. Start it by hand from **Actions → CI → Run workflow**, or with
-`gh workflow run ci.yml`; tick **Also run pluginval** (`-f pluginval=true`) to validate too. Each
+and runs the unit tests and pluginval. It runs on every push to `main`, or by hand from
+**Actions → CI → Run workflow** or with `gh workflow run ci.yml`. Each
 run keeps `Reese-macOS.tar.gz` (VST3 and AU) and `Reese-Windows.tar.gz` (VST3) under **Artifacts**
 for 30 days. They are unsigned. [`wasm.yml`](.github/workflows/wasm.yml) builds and tests the web
 demo the same way: **Actions → Web demo → Run workflow**, or `gh workflow run wasm.yml`.
