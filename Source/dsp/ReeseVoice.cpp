@@ -54,10 +54,9 @@ float generateWaveform (float phase, float increment, int waveType)
 }
 
 // Two octaves down
-float frequencyOf (int midiNoteNumber)
-{
-    return (float) juce::MidiMessage::getMidiNoteInHertz (midiNoteNumber - 24);
-}
+constexpr auto transpose = -2.0f * semitonesPerOctave;
+
+constexpr auto jumpFadeSeconds = 0.01f;
 }
 
 //==============================================================================
@@ -71,20 +70,64 @@ void ReeseVoice::setParameters (const Params& newParams)
 {
     params = newParams;
     filter.setResonance (params.resonance);
+    ampEnvelope.setParameters (params.envelope);
+
+    ratioB = std::pow (2.0f, (params.detune * 0.5f) / 1200.0f);
+
+    const auto unisonVoices = static_cast<size_t> (params.unisonVoices);
+
+    for (size_t i = 0; i < unisonVoices; ++i)
+    {
+        // From -1 to 1
+        const float voiceDetune = (unisonVoices > 1)
+            ? ((float) i / (float) (unisonVoices - 1) - 0.5f) * 2.0f
+            : 0.0f;
+
+        unisonRatios[i] = std::pow (2.0f, voiceDetune * params.detune / 1200.0f);
+    }
 }
 
 void ReeseVoice::noteOn (int midiNoteNumber, float velocity)
 {
     level = velocity;
-    targetFrequencyHz = frequencyOf (midiNoteNumber);
-    currentFrequencyHz = targetFrequencyHz;
+    glide.startNote ((float) midiNoteNumber, false, params.glideTime, params.glideMode);
+
+    if (params.retrig)
+        restartOscillators();
+
     ampEnvelope.noteOn();
+}
+
+void ReeseVoice::restartOscillators()
+{
+    unisonPhasesA.fill (0.0f);
+    unisonPhasesB.fill (0.0f);
+    subPhase = 0.0f;
+    hasJumped = ampEnvelope.isActive();
+    jumpGain = 0.0f;
+
+    // It still holds the end of the last note
+    if (! ampEnvelope.isActive())
+        filter.reset();
+}
+
+float ReeseVoice::withoutClick (float oscillators)
+{
+    if (hasJumped)
+    {
+        jump = lastOscillators - oscillators;
+        jumpGain = 1.0f;
+        hasJumped = false;
+    }
+
+    lastOscillators = oscillators + jump * jumpGain;
+    jumpGain = std::max (0.0f, jumpGain - 1.0f / (jumpFadeSeconds * (float) currentSampleRate));
+    return lastOscillators;
 }
 
 void ReeseVoice::legatoTo (int midiNoteNumber)
 {
-    // renderSample glides there
-    targetFrequencyHz = frequencyOf (midiNoteNumber);
+    glide.startNote ((float) midiNoteNumber, true, params.glideTime, params.glideMode);
 }
 
 void ReeseVoice::noteOff()
@@ -101,6 +144,7 @@ void ReeseVoice::prepare (double sampleRate)
 {
     currentSampleRate = sampleRate;
     ampEnvelope.setSampleRate (sampleRate);
+    glide.prepare (sampleRate);
 
     filter.prepare ({ sampleRate, 1, 2 });
 }
@@ -136,14 +180,9 @@ float ReeseVoice::getLFORate() const
 
 float ReeseVoice::renderSample()
 {
-    // Only legatoTo leaves a gap to glide across
-    if (std::abs (currentFrequencyHz - targetFrequencyHz) > 0.01f)
-        currentFrequencyHz += (targetFrequencyHz - currentFrequencyHz) * glideCoeff;
-    else
-        currentFrequencyHz = targetFrequencyHz;
-
-    const auto frequencyA = currentFrequencyHz * std::pow (2.0f, pitchBendSemitones / 12.0f);
-    const auto frequencyB = frequencyA * std::pow (2.0f, (params.detune * 0.5f) / 1200.0f);
+    const auto frequencyA = noteNumberToFrequencyHz (glide.getNextNoteNumber() + transpose + pitchBendSemitones);
+    soundingFrequencyHz = frequencyA;
+    const auto frequencyB = frequencyA * ratioB;
     const auto subFrequency = 0.5f * frequencyA;
     const auto sampleRateFloat = (float) currentSampleRate;
     
@@ -156,14 +195,8 @@ float ReeseVoice::renderSample()
     
     for (size_t i = 0; i < unisonVoices; ++i)
     {
-        // Calculate detune offset for this voice (-50% to +50% of detune range)
-        const float voiceDetune = (unisonVoices > 1)
-            ? ((float) i / (float) (unisonVoices - 1) - 0.5f) * 2.0f
-            : 0.0f;
-        
-        const auto spread = std::pow (2.0f, voiceDetune * params.detune / 1200.0f);
-        const auto unisonFreqA = frequencyA * spread;
-        const auto unisonFreqB = frequencyB * spread;
+        const auto unisonFreqA = frequencyA * unisonRatios[i];
+        const auto unisonFreqB = frequencyB * unisonRatios[i];
         
         // Update phases for this unison voice
         const auto incrementA = unisonFreqA / sampleRateFloat;
@@ -192,7 +225,7 @@ float ReeseVoice::renderSample()
 
     const auto sub = std::sin (twoPi * subPhase) * params.sub;
     const auto lfo = std::sin (twoPi * lfoPhase) * params.lfoDepth;
-    const auto dry = unisonSum + sub;
+    const auto dry = withoutClick (unisonSum + sub);
     const auto driven = std::tanh (dry * (1.0f + params.drive * 6.0f));
     const auto envelope = ampEnvelope.getNextSample();
 
@@ -203,7 +236,6 @@ float ReeseVoice::renderSample()
     
     auto filtered = filter.processSample (0, driven * envelope * level);
     
-    // Apply second stage if 24dB mode is enabled
     if (params.filter24db)
         filtered = filter.processSample (1, filtered);
     
@@ -214,12 +246,6 @@ void ReeseVoice::renderNextBlock (juce::AudioBuffer<float>& outputBuffer, int st
 {
     if (! ampEnvelope.isActive())
         return;
-
-    // Not in setParameters: during a release this resets the release rate, as before
-    ampEnvelope.setParameters (params.envelope);
-
-    // Exponential smoothing
-    glideCoeff = 1.0f - std::exp (-1.0f / (params.glideTime * (float) currentSampleRate));
 
     for (int sample = 0; sample < numSamples; ++sample)
     {

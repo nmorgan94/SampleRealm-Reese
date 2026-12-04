@@ -2,6 +2,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "LiveReader.h"
 #include "TestHelpers.h"
 
 using namespace TestHelpers;
@@ -31,16 +32,21 @@ TEST_CASE_METHOD (ProcessorFixture, "Parameters match the snapshot hosts rely on
         { "lfoRate",      1, "LFO Rate",      "", 0.05f,  20.0f,    0.001f, 0.35f, 0.8f,    { "0.050", "2.803", "20.000" } },
         { "lfoDepth",     1, "LFO Depth",     "", 0.0f,   1.0f,     0.001f, 1.0f,  0.25f,   { "0.000", "0.500", "1.000" } },
         { "lfoSync",      1, "LFO Sync",      "", 0.0f,   1.0f,     1.0f,   1.0f,  0.0f,    { "Off", "Off", "On" } },
-        { "filter24db",   1, "Filter 24dB",   "", 0.0f,   1.0f,     1.0f,   1.0f,  0.0f,    { "Off", "Off", "On" } },
+        { "filter24db",   1, "Filter Slope",  "", 0.0f,   1.0f,     1.0f,   1.0f,  0.0f,    { "12dB", "12dB", "24dB" } },
         { "lfoSyncRate",  1, "LFO Sync Rate", "", 0.0f,   14.0f,    1.0f,   1.0f,  6.0f,    { "1/16", "1/4T", "4 Bars" } },
         { "glideTime",    1, "Glide Time",    "", 0.0f,   2.0f,     0.001f, 0.5f,  0.0f,    { "0.000", "0.500", "2.000" } },
+        { "glideMode",    1, "Glide Mode",    "", 0.0f,   1.0f,     1.0f,   1.0f,  1.0f,    { "Time", "Time", "Rate" } },
         { "unisonVoices", 1, "Unison Voices", "", 1.0f,   8.0f,     1.0f,   1.0f,  1.0f,    { "1", "4", "8" } },
         { "oscAWave",     1, "Osc A Wave",    "", 0.0f,   2.0f,     1.0f,   1.0f,  1.0f,    { "Square", "Saw", "Tri" } },
         { "oscBWave",     1, "Osc B Wave",    "", 0.0f,   2.0f,     1.0f,   1.0f,  1.0f,    { "Square", "Saw", "Tri" } },
+        { "retrig",       1, "Retrig",        "", 0.0f,   1.0f,     1.0f,   1.0f,  0.0f,    { "Off", "Off", "On" } },
         { "attack",       1, "Attack",        "", 0.001f, 0.1f,     0.001f, 0.5f,  0.01f,   { "0.001", "0.026", "0.100" } },
         { "decay",        1, "Decay",         "", 0.01f,  1.0f,     0.001f, 0.4f,  0.08f,   { "0.010", "0.185", "1.000" } },
         { "sustain",      1, "Sustain",       "", 0.0f,   1.0f,     0.01f,  1.0f,  0.85f,   { "0.00", "0.50", "1.00" } },
         { "release",      1, "Release",       "", 0.01f,  2.0f,     0.001f, 0.4f,  0.2f,    { "0.010", "0.362", "2.000" } },
+        { "attackCurve",  1, "Attack Curve",  "", -1.0f,  1.0f,     0.001f, 1.0f,  0.0f,    { "-1.000", "0.000", "1.000" } },
+        { "decayCurve",   1, "Decay Curve",   "", -1.0f,  1.0f,     0.001f, 1.0f,  0.0f,    { "-1.000", "0.000", "1.000" } },
+        { "releaseCurve", 1, "Release Curve", "", -1.0f,  1.0f,     0.001f, 1.0f,  0.0f,    { "-1.000", "0.000", "1.000" } },
     };
 
     const auto& parameters = processor.getParameters();
@@ -137,11 +143,44 @@ TEST_CASE_METHOD (ProcessorFixture, "Opening the editor drops peaks played while
     CHECK (processor.getOutputMeter().readAndReset (0) == 0.0f);
 }
 
+TEST_CASE ("The editor is told of silence while the host isn't processing, and of the note again after", "[editor]")
+{
+    ReeseSynth synth;
+    synth.prepare (44100.0);
+
+    juce::AudioBuffer<float> buffer { 1, 4096 };
+    const auto process = [&] (const juce::MidiBuffer& midi = {}) { synth.process (buffer, midi, {}); };
+
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 45, 1.0f), 0);
+    process (noteOn);
+
+    const auto held = synth.getLive().values();
+    using Live = ReeseSynth::Live;
+    REQUIRE (held[Live::level] > 0.5f);
+
+    LiveReader reader { synth.getLive(), 1000 };
+    const auto justBefore = 1000 + LiveReader::stoppedAfterMs;
+    CHECK (reader.read (justBefore) == held);
+
+    const auto stopped = reader.read (justBefore + 1);
+    CHECK (stopped[Live::level] == 0.0f);
+    CHECK (stopped[Live::stage] == 0.0f);
+    CHECK (stopped[Live::envelope] == 0.0f);
+
+    process();
+    CHECK (reader.read (justBefore + 2) == synth.getLive().values());
+    CHECK (reader.read (justBefore + 2)[Live::level] > 0.5f);
+}
+
 TEST_CASE_METHOD (ProcessorFixture, "State round trips into a new instance", "[state]")
 {
-    // 0.9 is off the default for every parameter, and turns both switches on
     for (auto* parameter : processor.getParameters())
-        parameter->setValueNotifyingHost (0.9f);
+    {
+        CAPTURE (parameter->getName (100));
+        parameter->setValueNotifyingHost (parameter->getDefaultValue() < 0.5f ? 0.9f : 0.1f);
+        CHECK (std::abs (parameter->getValue() - parameter->getDefaultValue()) > 0.1f);
+    }
 
     juce::MemoryBlock state;
     processor.getStateInformation (state);
@@ -162,8 +201,8 @@ TEST_CASE_METHOD (ProcessorFixture, "State round trips into a new instance", "[s
 
 TEST_CASE_METHOD (ProcessorFixture, "Invalid state is ignored", "[state]")
 {
-    setParameter (processor, Parameters::cutoffId, 500.0f);
-    const auto before = getParameter (processor, Parameters::cutoffId);
+    setParameter (processor, ParameterSpecs::cutoff.id, 500.0f);
+    const auto before = getParameter (processor, ParameterSpecs::cutoff.id);
 
     SECTION ("Random bytes")
     {
@@ -183,5 +222,5 @@ TEST_CASE_METHOD (ProcessorFixture, "Invalid state is ignored", "[state]")
         processor.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
     }
 
-    CHECK_THAT (getParameter (processor, Parameters::cutoffId), WithinAbs (before, 1.0e-6));
+    CHECK_THAT (getParameter (processor, ParameterSpecs::cutoff.id), WithinAbs (before, 1.0e-6));
 }

@@ -14,7 +14,7 @@ A compact, monophonic Reese bass instrument. Notes play two octaves below the ke
 - Sub sine oscillator one octave below oscillator A
 - Drive (tanh saturation)
 - Low-pass filter, 12 or 24 dB, with a sine LFO on its cutoff, free or synced to the host tempo
-- Amp envelope
+- Amp envelope, whose attack, decay and release can each be bent
 - Mono, last-note priority: a note played while another is held glides to it (Glide) without
   restarting the envelope, and releasing it returns to the note still held
 
@@ -25,8 +25,9 @@ A compact, monophonic Reese bass instrument. Notes play two octaves below the ke
 | Osc A, Osc B | Waveform: square, saw or triangle |
 | Sub | Sub oscillator level |
 | Detune | Spread between oscillators A and B and across the unison voices, in cents |
-| Glide | Time to glide between held notes, in seconds |
+| Glide, with Rate / Time | Time to glide between held notes, in seconds: for an octave (Rate), or for any interval (Time) |
 | Unison | Voices per oscillator, 1 to 8 |
+| Retrig | Restarts the oscillators, but not the LFO, on each new note. Off by default: they run on |
 | Drive | Saturation amount |
 | Output | Output level, as linear gain from 0 to 1 |
 | Cutoff, with 12dB / 24dB | Low-pass cutoff in Hz, and its slope |
@@ -34,6 +35,7 @@ A compact, monophonic Reese bass instrument. Notes play two octaves below the ke
 | LFO Rate, with Sync | LFO speed in Hz, or a note length synced to the host's tempo (174 BPM when it has none) |
 | LFO Depth | How far the LFO moves the cutoff |
 | Attack, Decay, Sustain, Release | The amp envelope |
+| The envelope graph's lines | Attack, Decay and Release Curve, from −1 (starts slowly) to 1 (starts fast): drag a line to bend it, double-click to straighten it |
 
 ## System Requirements
 
@@ -47,6 +49,12 @@ A compact, monophonic Reese bass instrument. Notes play two octaves below the ke
   - **macOS**: Xcode or its Command Line Tools (the `xcode` preset needs the full Xcode app)
   - **Windows**: Visual Studio 2022 or later with the "Desktop development with C++" workload
 - Git
+- Node 24+, which builds the editor into the plugin (`npm ci` the first time)
+- **Windows**: Microsoft's WebView2 package, installed once per machine from Windows PowerShell:
+  ```powershell
+  Register-PackageSource -provider NuGet -name nugetRepository -location https://www.nuget.org/api/v2
+  Install-Package Microsoft.Web.WebView2 -Scope CurrentUser -RequiredVersion 1.0.3485.44 -Source nugetRepository
+  ```
 
 ## Commands
 
@@ -59,7 +67,6 @@ Every command is the same on macOS and Windows, except the rows marked **macOS**
 | Run the unit tests | `cmake --workflow --preset unit` |
 | Run the unit tests and pluginval | `cmake --workflow --preset test` |
 | Run all tests against a Release build | `cmake --workflow --preset test-release` |
-| Build the plugin with the WebView editor (Release) | `cmake --workflow --preset webview` |
 | Launch the Standalone app (Debug) | `cmake --build --preset run` |
 | Install the plugin for your DAW: **macOS** | Automatic on every build |
 | Install the plugin for your DAW: **Windows** | `cmake --build --preset install-windows`, from an administrator prompt |
@@ -73,19 +80,19 @@ Every command is the same on macOS and Windows, except the rows marked **macOS**
 Tests in `Tests/` use [Catch2](https://github.com/catchorg/Catch2) to drive the processor directly:
 the parameter snapshot hosts and saved sessions rely on, bus layouts, state save/restore, and finite
 output across block sizes and parameter settings. Run them with the `unit` or `test` workflow.
-How notes play is tested on the wasm engine, in `webui/test/synth.test.ts`.
+How notes play is tested on the wasm engine, in `ui/test/synth.test.ts`.
 
-## Web Demo and WebView Editor
+## Editor and Web Demo
 
-The DSP in `Source/dsp/` also builds to WebAssembly for a playable web demo, with a React copy of the
-editor in `webui/`. Needs Emscripten (`brew install emscripten`) and Node 24+.
+The editor is `ui/src/ReeseEditor.tsx`: React, shown by the plugin in a WebView and by the web demo,
+which plays the DSP in `Source/dsp/` built to WebAssembly. Serve the demo to work on the editor; a
+plugin build embeds it. The demo needs Emscripten (`brew install emscripten`).
 
 | Task | Command |
 |---|---|
 | Build and test the demo (engine and UI tests) | `cd wasm && cmake --workflow --preset wasm` |
-| Serve the demo with live reload at http://localhost:8099 | `cd webui && npm run serve` |
-| Typecheck and test the UI on their own | `cd webui && npm run typecheck && npm test` |
-| Build the plugin with the WebView editor | `cmake --workflow --preset webview` |
+| Serve the demo with live reload at http://localhost:8099 | `cd ui && npm run serve` |
+| Typecheck and test the UI on their own | `cd ui && npm run typecheck && npm test` |
 
 - The demo builds to `wasm/build-wasm/<company>-<project>-<version>/`, named from `COMPANY_NAME`
   (one word), `project()` and `VERSION` in `CMakeLists.txt`. Upload that folder; the site embeds its
@@ -93,7 +100,8 @@ editor in `webui/`. Needs Emscripten (`brew install emscripten`) and Node 24+.
   GitHub as an artifact of that name, on every push to `main` or by hand.
 - The demo plays from the computer keyboard (A to '), the on-screen keys or a MIDI keyboard,
   at 174 BPM. Its presets stay in the browser.
-- The `webview` build installs over the native one; run the `release` workflow to switch back.
+- SampleRealm-Modules is pinned in `ui/package.json`, for the C++ side too. Run `npm install` in `ui/` after changing it.
+- **... → Low power UI** holds the rope still, as a picture of the settings, makes the knobs jump instead of ease, and halves how often the meter and envelope dot redraw. It is kept per machine, not per preset.
 
 ## Validating the Plugin
 
@@ -116,7 +124,7 @@ extra test; enable it with `-DPLUGINVAL_VST3_VALIDATOR=ON`.
 ## CI
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds the Release plugin on macOS and Windows
-and runs the unit tests and pluginval. It runs on every push to `main`, or by hand from
+and runs the unit tests and pluginval, which opens the editor. It runs on every push to `main`, or by hand from
 **Actions → CI → Run workflow** or with `gh workflow run ci.yml`. Each
 run keeps `Reese-macOS.tar.gz` (VST3 and AU) and `Reese-Windows.tar.gz` (VST3) under **Artifacts**
 for 30 days. They are unsigned. [`wasm.yml`](.github/workflows/wasm.yml) builds and tests the web

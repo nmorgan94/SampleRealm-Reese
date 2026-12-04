@@ -1,11 +1,22 @@
 #include "PluginProcessor.h"
-#include "PluginEditor.h"
+#include "LiveReader.h"
 #include "shared/SynthSettings.h"
 #include <BinaryData.h>
+#include <webview_editor/webview_editor.h>
 
-#if PLUGIN_WEBVIEW_EDITOR
- #include <webview_editor/webview_editor.h>
-#endif
+// As EDITOR_WIDTH and EDITOR_HEIGHT in ui/src/layout.ts
+static constexpr int editorWidth = 880;
+static constexpr int editorHeight = 540;
+
+static juce::var toVar (const ReeseSynth::Live::Values& live)
+{
+    juce::Array<juce::var> values;
+
+    for (const auto value : live)
+        values.add (value);
+
+    return values;
+}
 
 AudioPluginAudioProcessor::AudioPluginAudioProcessor()
      : AudioProcessor (BusesProperties()
@@ -24,12 +35,12 @@ AudioPluginAudioProcessor::~AudioPluginAudioProcessor() = default;
 PresetManager::Config AudioPluginAudioProcessor::createPresetConfig()
 {
     PresetManager::Config config;
-    config.fileExtension = ".srreese";
+    config.fileExtension = ".reese";
     config.userDirectory = PresetManager::getDefaultUserDirectory (JucePlugin_Manufacturer, JucePlugin_Name);
     config.author        = JucePlugin_Manufacturer;
     config.formatVersion = Parameters::versionHint;
 
-    // Factory presets are embedded from Assets/Presets alongside the font
+    // Factory presets are embedded from Assets/Presets
     for (int i = 0; i < BinaryData::namedResourceListSize; ++i)
     {
         const auto* resource = BinaryData::namedResourceList[i];
@@ -165,19 +176,44 @@ bool AudioPluginAudioProcessor::hasEditor() const
 
 juce::AudioProcessorEditor* AudioPluginAudioProcessor::createEditor()
 {
-   #if PLUGIN_WEBVIEW_EDITOR
+    // What the page has, so it hears only about changes
+    auto sentBPM = std::make_shared<double> (currentBPM.load());
+    auto sentLive = std::make_shared<ReeseSynth::Live::Values> (synth.getLive().values());
+
+    const auto withOptions = [sentBPM, sentLive] (juce::WebBrowserComponent::Options options)
+    {
+        return options.withInitialisationData ("bpm", *sentBPM)
+                      .withInitialisationData ("live", toVar (*sentLive))
+                      .withNativeFunction ("bpm", [sentBPM] (const auto&, auto complete) { complete (*sentBPM); })
+                      .withNativeFunction ("live", [sentLive] (const auto&, auto complete) { complete (toVar (*sentLive)); });
+    };
+
+    const auto onTick = [this, sentBPM, sentLive, reader = std::make_shared<LiveReader> (synth.getLive(), juce::Time::getMillisecondCounter())]
+                        (const WebViewEditor::EmitEvent& emit)
+    {
+        if (const auto live = reader->read (juce::Time::getMillisecondCounter()); live != *sentLive)
+        {
+            *sentLive = live;
+            emit ("live", toVar (live));
+        }
+
+        if (const auto bpm = currentBPM.load(); ! juce::exactlyEqual (bpm, *sentBPM))
+        {
+            *sentBPM = bpm;
+            emit ("bpm", bpm);
+        }
+    };
+
     return new WebViewEditor (*this, { .specs = ParameterSpecs::all,
                                        .parameters = apvts,
                                        .presets = &presetManager,
                                        .meter = &outputMeter,
-                                       .width = AudioPluginAudioProcessorEditor::width,
-                                       .height = AudioPluginAudioProcessorEditor::height,
-                                       .background = juce::Colour (CustomLookAndFeel::BACKGROUND_TOP),
-                                       // The tempo the LFO syncs to, for the page's display
-                                       .onTick = [this] (const WebViewEditor::EmitEvent& emit) { emit ("bpm", getCurrentBPM()); } });
-   #else
-    return new AudioPluginAudioProcessorEditor (*this);
-   #endif
+                                       .width = editorWidth,
+                                       .height = editorHeight,
+                                       // --color-background in ui/src/styles.css
+                                       .background = juce::Colour (0xff050508),
+                                       .onTick = onTick,
+                                       .withOptions = withOptions });
 }
 
 //==============================================================================

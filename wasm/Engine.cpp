@@ -7,6 +7,7 @@
 #include <samplerealm/WasmExport.h>
 #include "shared/ParameterSpecs.h"
 #include "shared/SynthSettings.h"
+#include "dsp/Curve.h"
 #include "dsp/ReeseSynth.h"
 
 //==============================================================================
@@ -25,6 +26,8 @@ namespace
 
     // Played at the start of the next block
     juce::MidiBuffer pendingMidi;
+
+    ReeseSynth::Live::Values liveValues {};
 }
 
 WASM_EXPORT (uiInfo) const char* uiInfo()
@@ -32,6 +35,9 @@ WASM_EXPORT (uiInfo) const char* uiInfo()
     static const auto json = uiInfoJson (ParameterSpecs::all, PLUGIN_VERSION, buildCommit);
     return json.c_str();
 }
+
+// For ui/'s curve test
+WASM_EXPORT (shapeProgress) float exportedShapeProgress (float progress, float tension) { return shapeProgress (progress, tension); }
 
 // Always one channel, whatever the page asks for
 WASM_EXPORT (prepare) void prepare (double sampleRate, int)
@@ -80,4 +86,16 @@ WASM_EXPORT (render) void render (int numSamples)
 WASM_EXPORT (peak) float peak (int index)
 {
     return index == 0 ? meter.readAndReset (0) : 0.0f;
+}
+
+// What the editor draws moving
+WASM_EXPORT (live) float* live()
+{
+    liveValues = synth.getLive().values();
+    return liveValues.data();
+}
+
+WASM_EXPORT (liveSize) int liveSize()
+{
+    return static_cast<int> (liveValues.size());
 }

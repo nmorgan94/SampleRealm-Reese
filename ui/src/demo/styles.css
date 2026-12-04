@@ -1,0 +1,14 @@
+@import 'tailwindcss' source('..');
+@source not '../plugin';
+@source '../../node_modules/@samplerealm/modules/web';
+@import '../styles.css';
+
+/* The keyboard's and button's own, apart from the editor's look */
+@theme static {
+  --color-demo-accent: #00d9ff;
+  --color-demo-panel: #1a1f2e;
+  --color-demo-line: #2a3f5f;
+  --color-demo-key: #fff;
+  --color-demo-key-edge: #151925;
+  --color-demo-label: #6878a8;
+}

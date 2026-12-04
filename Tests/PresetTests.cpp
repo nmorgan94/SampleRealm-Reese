@@ -21,7 +21,7 @@ TEST_CASE_METHOD (ProcessorFixture, "A reopened session shows the same preset", 
     presets.restoreState (session);
     REQUIRE (presets.getCurrent().name == "Wide");
 
-    setParameter (processor, Parameters::cutoffId, 900.0f);
+    setParameter (processor, ParameterSpecs::cutoff.id, 900.0f);
 
     juce::MemoryBlock state;
     processor.getStateInformation (state);
@@ -34,7 +34,7 @@ TEST_CASE_METHOD (ProcessorFixture, "A reopened session shows the same preset", 
     CHECK (current.category == "Bass");
     CHECK_FALSE (current.isFactory);
     CHECK (restored.getPresetManager().isModified());
-    CHECK_THAT (getParameter (restored, Parameters::cutoffId), WithinAbs (900.0, 1.0e-2));
+    CHECK_THAT (getParameter (restored, ParameterSpecs::cutoff.id), WithinAbs (900.0, 1.0e-2));
 
     // Kept by the preset manager, not left on the parameters
     CHECK_FALSE (restored.getAPVTS().state.hasProperty ("presetName"));
@@ -44,11 +44,11 @@ TEST_CASE_METHOD (ProcessorFixture, "The plugin's factory presets load every par
 {
     auto& presets = processor.getPresetManager();
 
-    // The same order as webui/test/demo/factoryPresets.test.ts
     CHECK (namesOf (presets.getFactoryPresets()) == juce::StringArray { "Classic Reese", "Glide Reese", "Wide Reese",
                                                                          "Deep Rumble", "Night Drive", "Sub Weight",
                                                                          "Grind", "Tearout",
-                                                                         "Eighth Wobble", "Slow Sweep", "Triplet Wobble" });
+                                                                         "Eighth Wobble", "Slow Sweep", "Triplet Wobble",
+                                                                         "Hollow Stab", "Reese Stab" });
 
     for (const auto& file : AudioPluginAudioProcessor::createPresetConfig().factoryPresets)
     {

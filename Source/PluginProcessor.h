@@ -52,9 +52,6 @@ public:
 
     static PresetManager::Config createPresetConfig();
 
-    // 0 until the first block
-    double getCurrentBPM() const { return currentBPM.load(); }
-
 private:
     juce::AudioProcessorValueTreeState apvts { *this, nullptr, "Parameters",
                                                createParameterLayout (ParameterSpecs::all, Parameters::versionHint) };
@@ -63,6 +60,7 @@ private:
     ReeseSynth synth;
     // Every channel carries the same mono signal
     PeakMeter outputMeter { 1 };
+    // 0 until the first block
     std::atomic<double> currentBPM { 0.0 };
 
     //==============================================================================

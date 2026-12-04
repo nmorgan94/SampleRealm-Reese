@@ -46,6 +46,46 @@ void ReeseSynth::process (juce::AudioBuffer<float>& buffer, const juce::MidiBuff
 
     const auto driveTrim = juce::jmap (settings.voice.drive, 1.0f, 0.75f);
     buffer.applyGain (settings.output * driveTrim);
+
+    updateLive();
+}
+
+void ReeseSynth::updateLive()
+{
+    auto& current = live.current;
+    current[Live::level] = voice.getLevel();
+    current[Live::stage] = static_cast<float> (voice.getEnvelopeStage());
+    current[Live::envelope] = voice.getEnvelopeValue();
+    current[Live::releasedFrom] = voice.getReleasedFrom();
+
+    // What isn't heard stays where it was, so that it isn't a change to send
+    if (voice.getLevel() > 0.0f)
+    {
+        current[Live::frequency] = voice.getFrequency();
+        current[Live::lfoPhase] = voice.getLfoPhase();
+
+        for (size_t i = 0; i < static_cast<size_t> (voice.getUnisonVoices()); ++i)
+        {
+            current[Live::driftsA + i] = voice.getDriftA (i);
+            current[Live::driftsB + i] = voice.getDriftB (i);
+        }
+    }
+
+    ++live.blocks;
+}
+
+ReeseSynth::Live::Values ReeseSynth::Live::values() const
+{
+    Values result;
+    std::copy (current.begin(), current.end(), result.begin());
+    return result;
+}
+
+ReeseSynth::Live::Values ReeseSynth::Live::silentValues() const
+{
+    auto result = values();
+    result[level] = result[stage] = result[envelope] = 0.0f;
+    return result;
 }
 
 void ReeseSynth::handleMidiEvent (const juce::MidiMessage& message)
