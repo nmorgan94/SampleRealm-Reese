@@ -35,7 +35,7 @@ AudioPluginAudioProcessor::~AudioPluginAudioProcessor() = default;
 PresetManager::Config AudioPluginAudioProcessor::createPresetConfig()
 {
     PresetManager::Config config;
-    config.fileExtension = ".reese";
+    config.fileExtension = PLUGIN_PRESET_EXTENSION;
     config.userDirectory = PresetManager::getDefaultUserDirectory (JucePlugin_Manufacturer, JucePlugin_Name);
     config.author        = JucePlugin_Manufacturer;
     config.formatVersion = Parameters::versionHint;
@@ -126,6 +126,10 @@ void AudioPluginAudioProcessor::prepareToPlay (double sampleRate, int samplesPer
 {
     juce::ignoreUnused (samplesPerBlock);
     synth.prepare (sampleRate);
+
+   #if JUCE_MODULE_AVAILABLE_moonbase
+    licence.prepare (sampleRate);
+   #endif
 }
 
 void AudioPluginAudioProcessor::releaseResources()
@@ -165,6 +169,11 @@ void AudioPluginAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer,
     currentBPM.store (transport.bpm);
 
     synth.process (buffer, midiMessages, transport);
+
+   #if JUCE_MODULE_AVAILABLE_moonbase
+    licence.process (buffer);
+   #endif
+
     outputMeter.process (buffer);
 }
 
@@ -204,16 +213,22 @@ juce::AudioProcessorEditor* AudioPluginAudioProcessor::createEditor()
         }
     };
 
-    return new WebViewEditor (*this, { .specs = ParameterSpecs::all,
-                                       .parameters = apvts,
-                                       .presets = &presetManager,
-                                       .meter = &outputMeter,
-                                       .width = editorWidth,
-                                       .height = editorHeight,
-                                       // --color-background in ui/src/styles.css
-                                       .background = juce::Colour (0xff050508),
-                                       .onTick = onTick,
-                                       .withOptions = withOptions });
+    WebViewEditor::Plugin plugin { .specs = ParameterSpecs::all,
+                                   .parameters = apvts,
+                                   .presets = &presetManager,
+                                   .meter = &outputMeter,
+                                   .width = editorWidth,
+                                   .height = editorHeight,
+                                   // --color-background in ui/src/styles.css
+                                   .background = juce::Colour (0xff050508),
+                                   .onTick = onTick,
+                                   .withOptions = withOptions };
+
+   #if JUCE_MODULE_AVAILABLE_moonbase
+    licence.addTo (plugin);
+   #endif
+
+    return new WebViewEditor (*this, plugin);
 }
 
 //==============================================================================

@@ -6,6 +6,11 @@
 #include "dsp/ReeseSynth.h"
 #include <editor/editor.h>
 
+// Only with PLUGIN_LICENSING=moonbase
+#if JUCE_MODULE_AVAILABLE_moonbase
+ #include <moonbase/moonbase.h>
+#endif
+
 //==============================================================================
 class AudioPluginAudioProcessor final : public juce::AudioProcessor
 {
@@ -62,6 +67,10 @@ private:
     PeakMeter outputMeter { 1 };
     // 0 until the first block
     std::atomic<double> currentBPM { 0.0 };
+
+   #if JUCE_MODULE_AVAILABLE_moonbase
+    MoonbaseLicence licence;
+   #endif
 
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (AudioPluginAudioProcessor)
